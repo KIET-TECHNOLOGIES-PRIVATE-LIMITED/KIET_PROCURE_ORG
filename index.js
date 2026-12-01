@@ -31,7 +31,8 @@ import generateMAEQuotation from "./mae.js";
 import { query } from "express-validator";
 import { sendNotification } from "./routes/pushNotifications.js";
 import { assign } from "nodemailer/lib/shared/index.js";
-const db_pass = process.env.DB_PASSWORD;
+//const db_pass = process.env.DB_PASSWORD;
+const db_pass = 'KIET@tech123';
 // =============================
 // CONFIG
 // =============================
@@ -60,8 +61,8 @@ const pool = new Pool({
   user: "postgres",
   host: "13.234.3.0",
   database: "mydb",
-  password:process.env.DB_PASSWORD,
-  
+  // password:process.env.DB_PASSWORD,
+  password:'KIET@tech123',
     port: 5432,
 });
 
@@ -94,6 +95,9 @@ await pool.query(`
     ADD COLUMN IF NOT EXISTS payment_date DATE,
     ADD COLUMN IF NOT EXISTS credit_days INTEGER
 `);
+await pool.query(
+  "ALTER TABLE inventory_entries ALTER COLUMN invoice_file TYPE TEXT"
+);
 
 app.use('/qt_uploads', express.static(path.join(__dirname, 'qt_uploads')));
 
@@ -277,7 +281,28 @@ app.get("/api/inventory-invoice/:poNumber", async (req, res) => {
       return res.status(404).json({ error: "Invoice file not found" });
     }
 
-    const invoiceFile = invoiceResult.rows[0].invoice_file;
+    const storedInvoiceFiles = invoiceResult.rows[0].invoice_file;
+    let invoiceFiles;
+    try {
+      const parsedInvoiceFiles = JSON.parse(storedInvoiceFiles);
+      invoiceFiles = Array.isArray(parsedInvoiceFiles)
+        ? parsedInvoiceFiles
+        : [storedInvoiceFiles];
+    } catch {
+      invoiceFiles = [storedInvoiceFiles];
+    }
+
+    const invoiceIndex =
+      req.query.index === undefined ? 0 : Number(req.query.index);
+    if (
+      !Number.isInteger(invoiceIndex) ||
+      invoiceIndex < 0 ||
+      invoiceIndex >= invoiceFiles.length
+    ) {
+      return res.status(404).json({ error: "Invoice file not found" });
+    }
+
+    const invoiceFile = invoiceFiles[invoiceIndex];
     const safeFileName = path.basename(invoiceFile); // prevent traversal attacks
     const filePath = path.join(uploadsDir, safeFileName);
 
@@ -847,7 +872,7 @@ app.get("/api/delivery-challan/:id/items", async (req, res) => {
 });
 
 // POST route to handle inventory form submission from Inventory.ejs
-app.post("/submit-inventory", upload.single("invoice"), async (req, res) => {
+app.post("/submit-inventory", upload.array("invoice"), async (req, res) => {
   // if (!req.session.user) {
   //     return res.status(401).json({ success: false, error: 'Not authenticated' });
   // }
@@ -870,8 +895,13 @@ app.post("/submit-inventory", upload.single("invoice"), async (req, res) => {
         .json({ success: false, error: "Order ID and GRN are required" });
     }
 
-    // Check if invoice file is uploaded
-    const invoiceFile = req.file ? req.file.filename : null;
+    const invoiceFiles = req.files.map((file) => file.filename);
+    if (invoiceFiles.length === 0) {
+      return res
+        .status(400)
+        .json({ success: false, error: "At least one invoice file is required" });
+    }
+    const storedInvoiceFiles = JSON.stringify(invoiceFiles);
 
     // Insert inventory entry into inventory_entries table
     const insertQuery = `
@@ -884,7 +914,7 @@ app.post("/submit-inventory", upload.single("invoice"), async (req, res) => {
     const values = [
       order_id,
       grn,
-      invoiceFile,
+      storedInvoiceFiles,
       supplier_account_number || null,
       supplier_account_name || null,
       supplier_ifsc_code || null,
@@ -915,7 +945,11 @@ app.post("/submit-inventory", upload.single("invoice"), async (req, res) => {
     res.json({
       success: true,
       message: "Inventory entry submitted successfully",
-      entry: rows[0],
+      entry: {
+        ...rows[0],
+        invoice_file: invoiceFiles[0],
+        invoice_files: invoiceFiles,
+      },
     });
   } catch (error) {
     console.error("Error submitting inventory entry:", error);
@@ -6561,7 +6595,7 @@ app.get("/view-mae-quotation/:param", async (req, res) => {
       company: {
         logo: path.join(process.cwd(), "public/images/page_logo.jpg"),
         name: quotation.companyname || "KIET TECHNOLOGIES PRIVATE LIMITED",
-        email: quotation.clientemail || "N/A",
+        email: quotation.clientemail || "info@kiet.com",
         gst: "29AAFCK6528D1ZG", // Fixed GST as per mae.js
         contact:quotation.clientphone || " ",
         address: quotation.companyaddress || "51/33, Aaryan Techpark, 3rd Cross, Bikasipura Main Rd, Vikram Nagar, Kumaraswamy Layout, Bengaluru - 560111",
